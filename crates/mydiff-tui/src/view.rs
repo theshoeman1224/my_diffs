@@ -190,6 +190,8 @@ pub fn text_width(app: &App) -> usize {
     }
 }
 
+/// Marks a row the user pinned, before the change marker.
+const PIN_MARK: char = '*';
 /// Marks the active pane's label in the header.
 pub const ACTIVE_MARK: &str = "▶";
 
@@ -267,9 +269,9 @@ fn render_body(app: &App, frame: &mut Frame, area: Rect) {
                         Pane::Left => (&marks, &none),
                         Pane::Right => (&none, &marks),
                     };
-                    side_by_side_line(row, w, app.hscroll, left, right)
+                    side_by_side_line(app, row, w, left, right)
                 }
-                Layout::Inline => inline_line(row, dl.side, app.focus, w, app.hscroll, &marks),
+                Layout::Inline => inline_line(app, row, dl.side, w, &marks),
             }
         })
         .collect();
@@ -305,10 +307,34 @@ fn marks_for(app: &App, dl: DisplayLine) -> Marks {
     }
 }
 
+/// `*` for a pinned row, else a space. It goes right before the change marker.
+fn pin_mark(app: &App, row: &Row) -> char {
+    if app.is_pinned(row) { PIN_MARK } else { ' ' }
+}
+
+/// A line-number cell. While aligning by hand, `>` marks the line under the
+/// cursor and the one already chosen; otherwise the cell ends with `end`.
+fn number_cell(app: &App, pane: Pane, line: Option<&LineRef>, end: char) -> Span<'static> {
+    let Some(line) = line else {
+        return Span::styled(format!("    {end}"), dim());
+    };
+    let picked = app.pick.and_then(|p| {
+        if pane == app.focus {
+            (p.line == line.number).then_some(bar().add_modifier(Modifier::BOLD))
+        } else {
+            (p.chosen == Some(line.number)).then_some(Style::new().add_modifier(Modifier::BOLD))
+        }
+    });
+    match picked {
+        Some(style) => Span::styled(format!("{:>4}>", line.number), style),
+        None => Span::styled(format!("{:>4}{end}", line.number), dim()),
+    }
+}
+
 fn side_by_side_line(
+    app: &App,
     row: &Row,
     w: usize,
-    hscroll: usize,
     left_marks: &Marks,
     right_marks: &Marks,
 ) -> Line<'static> {
@@ -316,54 +342,33 @@ fn side_by_side_line(
     let text_w = pane.saturating_sub(NUM_W);
     let style = row_style(row.kind);
     let mut spans = Vec::new();
-    spans.extend(numbered(
-        row.left.as_ref(),
-        style,
-        text_w,
-        hscroll,
-        left_marks,
-    ));
-    spans.push(Span::styled(format!(" {} ", row.kind.marker()), style));
-    spans.extend(numbered(
-        row.right.as_ref(),
-        style,
-        text_w,
-        hscroll,
-        right_marks,
-    ));
+    for (pane, marks) in [(Pane::Left, left_marks), (Pane::Right, right_marks)] {
+        if pane == Pane::Right {
+            spans.push(Span::styled(
+                format!("{}{} ", pin_mark(app, row), row.kind.marker()),
+                style,
+            ));
+        }
+        let line = pane.line(row);
+        spans.push(number_cell(app, pane, line, ' '));
+        match line {
+            Some(l) => spans.extend(text_spans(
+                &l.text,
+                &l.changed,
+                marks,
+                style,
+                app.hscroll,
+                text_w,
+            )),
+            None => spans.push(Span::raw(" ".repeat(text_w))),
+        }
+    }
     Line::from(spans)
 }
 
-fn numbered(
-    line: Option<&LineRef>,
-    style: Style,
-    text_w: usize,
-    hscroll: usize,
-    marks: &Marks,
-) -> Vec<Span<'static>> {
-    match line {
-        Some(l) => {
-            let mut v = vec![Span::styled(format!("{:>4} ", l.number), dim())];
-            v.extend(text_spans(
-                &l.text, &l.changed, marks, style, hscroll, text_w,
-            ));
-            v
-        }
-        None => vec![Span::raw(" ".repeat(NUM_W + text_w))],
-    }
-}
-
-fn inline_line(
-    row: &Row,
-    side: LineSide,
-    focus: Pane,
-    w: usize,
-    hscroll: usize,
-    marks: &Marks,
-) -> Line<'static> {
+fn inline_line(app: &App, row: &Row, side: LineSide, w: usize, marks: &Marks) -> Line<'static> {
     let style = row_style(row.kind);
-    let num =
-        |l: Option<&LineRef>| l.map_or_else(|| "     ".to_owned(), |l| format!("{:>4} ", l.number));
+    let focus = app.focus;
     let (left_no, right_no, line) = match side {
         // Rows that compare equal can still differ (ignored whitespace or case);
         // show the active pane's version, which is the text searches look at.
@@ -382,13 +387,18 @@ fn inline_line(
     };
     let text_w = w.saturating_sub(2 * NUM_W + 2);
     let mut spans = vec![
-        Span::styled(num(left_no), dim()),
-        Span::styled(num(right_no), dim()),
+        number_cell(app, Pane::Left, left_no, ' '),
+        number_cell(app, Pane::Right, right_no, pin_mark(app, row)),
         Span::styled(format!("{marker} "), style),
     ];
     if let Some(l) = line {
         spans.extend(text_spans(
-            &l.text, &l.changed, marks, style, hscroll, text_w,
+            &l.text,
+            &l.changed,
+            marks,
+            style,
+            app.hscroll,
+            text_w,
         ));
     }
     Line::from(spans)
@@ -463,6 +473,10 @@ fn render_status(app: &App, frame: &mut Frame, area: Rect) {
     }
     if let Some(message) = &app.message {
         render_message(frame, area, message);
+        return;
+    }
+    if let Some(prompt) = app.pick_prompt() {
+        render_message(frame, area, &Message::info(prompt));
         return;
     }
     let o = &app.session.options;
@@ -581,7 +595,10 @@ pub fn render_help(frame: &mut Frame, screen: ScreenKind) {
                 Style::new().add_modifier(Modifier::BOLD),
             ),
             Span::raw("  "),
-            Span::styled(":noh :q :qa", Style::new().add_modifier(Modifier::BOLD)),
+            Span::styled(
+                ":align L R  :noalign  :noh :q :qa",
+                Style::new().add_modifier(Modifier::BOLD),
+            ),
         ])])
         .collect();
     let area = frame.area();
@@ -672,6 +689,44 @@ mod tests {
         let mut a = app(LEFT, RIGHT, 80, 24);
         help(&mut a);
         insta::assert_snapshot!(screen(&a));
+    }
+
+    const OLD_PY: &str = include_str!(
+        "../../mydiff-core/tests/fixtures/text/align_pin_next_line_already_matches/left.txt"
+    );
+    const NEW_PY: &str = include_str!(
+        "../../mydiff-core/tests/fixtures/text/align_pin_next_line_already_matches/right.txt"
+    );
+
+    #[test]
+    fn choosing_lines_to_align_screen() {
+        let mut a = app(OLD_PY, NEW_PY, 90, 13);
+        a.update(Action::Align);
+        let first = screen(&a);
+        a.update(Action::Open);
+        insta::assert_snapshot!(format!("{first}\n{}", screen(&a)));
+    }
+
+    #[test]
+    fn aligned_screen_marks_the_pinned_row() {
+        let mut a = app(OLD_PY, NEW_PY, 90, 13);
+        a.update(Action::Align);
+        a.update(Action::Open);
+        a.update(Action::Open);
+        let side_by_side = screen(&a);
+        a.update(Action::ToggleLayout);
+        insta::assert_snapshot!(format!("{side_by_side}\n{}", screen(&a)));
+    }
+
+    #[test]
+    fn line_under_the_align_cursor_is_highlighted() {
+        let mut a = app(LEFT, RIGHT, 60, 9);
+        a.update(Action::Align);
+        let t = draw(&a);
+        let buf = t.backend().buffer();
+        assert_eq!(buf[(4, 1)].symbol(), ">");
+        assert!(buf[(4, 1)].modifier.contains(Modifier::REVERSED));
+        assert!(!buf[(4, 2)].modifier.contains(Modifier::REVERSED));
     }
 
     /// Narrowest terminal that shows the sidebar next to a text diff.

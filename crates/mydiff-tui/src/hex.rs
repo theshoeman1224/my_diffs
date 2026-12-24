@@ -9,7 +9,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::app::{Action, CHROME_ROWS, JUMP_CONTEXT, LineSide, Sidebar};
-use crate::cmdline::{CmdLine, Command, Message, PromptEvent, PromptKind, parse_command};
+use crate::cmdline::{
+    ALIGN_NEEDS_TEXT, CmdLine, Command, Message, PromptEvent, PromptKind, parse_command,
+};
 use crate::keys::{InputMode, ScreenKind};
 use crate::view;
 
@@ -124,6 +126,9 @@ impl HexApp {
                         Ok(Some(Command::QuitAll)) => {
                             self.should_quit = true;
                             self.quit_all = true;
+                        }
+                        Ok(Some(Command::Align(_) | Command::NoAlign)) => {
+                            self.message = Some(Message::error(ALIGN_NEEDS_TEXT));
                         }
                         Ok(Some(Command::NoHighlight) | None) => {}
                         Err(e) => self.message = Some(Message::error(e)),

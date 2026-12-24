@@ -1,0 +1,96 @@
+# Pinning lines side by side
+
+`fetch` became `download_report`, but a new `fetch_raw` has its old body, so the
+diff matches that instead.
+
+```console
+$ mydiff -f side-by-side --width 100 old.py new.py
+? 1
+     old.py                                             new.py
+   1 def fetch(url):                             -
+                                                 +    1 async def download_report(session, report_…
+   2     log.debug("fetching")                        2     log.debug("fetching")
+                                                 +    3     resp = get(url, timeout=30)
+                                                 +    4     check(resp, strict=True)
+                                                 +    5     return resp.json()["rows"]
+                                                 +    6
+                                                 +    7
+                                                 +    8 def fetch_raw(url):
+   3     resp = get(url)                              9     resp = get(url)
+   4     check(resp)                                 10     check(resp)
+   5     return resp.json()                          11     return resp.json()
+
+```
+
+One pin repairs the whole function, not only the pinned line.
+
+```console
+$ mydiff -f side-by-side --width 100 --align 1:1 old.py new.py
+? 1
+     old.py                                             new.py
+   1 def fetch(url):                             ~    1 async def download_report(session, report_…
+   2     log.debug("fetching")                        2     log.debug("fetching")
+   3     resp = get(url)                         ~    3     resp = get(url, timeout=30)
+   4     check(resp)                             ~    4     check(resp, strict=True)
+   5     return resp.json()                      ~    5     return resp.json()["rows"]
+                                                 +    6
+                                                 +    7
+                                                 +    8 def fetch_raw(url):
+                                                 +    9     resp = get(url)
+                                                 +   10     check(resp)
+                                                 +   11     return resp.json()
+
+```
+
+The unified output is still a valid patch.
+
+```console
+$ mydiff --align 1:1 old.py new.py
+? 1
+--- old.py
++++ new.py
+@@ -1,5 +1,11 @@
+-def fetch(url):
++async def download_report(session, report_id):
+     log.debug("fetching")
+-    resp = get(url)
+-    check(resp)
+-    return resp.json()
++    resp = get(url, timeout=30)
++    check(resp, strict=True)
++    return resp.json()["rows"]
++
++
++def fetch_raw(url):
++    resp = get(url)
++    check(resp)
++    return resp.json()
+
+```
+
+Impossible pins are errors.
+
+```console
+$ mydiff --align 1:1 --align 3:1 old.py new.py
+? 2
+mydiff: error: invalid configuration: align 1:1 and 3:1 contradict each other: lines must stay in order on both sides
+
+$ mydiff --align 0:1 old.py new.py
+? 2
+mydiff: error: invalid configuration: align 0:1: line numbers start at 1
+
+$ mydiff --align 9:1 old.py new.py
+? 2
+mydiff: error: invalid configuration: align 9:1: the left input has only 5 lines
+
+$ mydiff --align 3 old.py new.py
+? 2
+error: invalid value '3' for '--align <L:R>': expected two line numbers as LEFT:RIGHT, got '3'
+
+For more information, try '--help'.
+
+$ mydiff --align 1:1 dir dir
+? 2
+mydiff: error: align pins lines of two files; it cannot be used on directories
+
+```

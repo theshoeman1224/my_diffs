@@ -223,7 +223,15 @@ pub enum Command {
     QuitAll,
     /// `:noh[lsearch]`: hide search highlights until the next search.
     NoHighlight,
+    /// `:al[ign]`: choose two lines to put side by side (like `a`);
+    /// `:align L R`: left line L and right line R.
+    Align(Option<(usize, usize)>),
+    /// `:noal[ign]`: remove every pin.
+    NoAlign,
 }
+
+/// Shown for `:align` on a screen that has no lines to align.
+pub const ALIGN_NEEDS_TEXT: &str = ":align works in a text diff";
 
 /// Every `:` command: (shortest abbreviation, full name, command).
 pub const COMMAND_NAMES: &[(&str, &str, Command)] = &[
@@ -232,12 +240,14 @@ pub const COMMAND_NAMES: &[(&str, &str, Command)] = &[
     ("qa", "qall", Command::QuitAll),
     ("quita", "quitall", Command::QuitAll),
     ("noh", "nohlsearch", Command::NoHighlight),
+    ("al", "align", Command::Align(None)),
+    ("noal", "noalign", Command::NoAlign),
     ("sideb", "sidebar", Command::Sidebar(None)),
 ];
 
 /// Parse a `:` line like vim does: any abbreviation from the shortest form up
 /// to the full name, an optional `!` on quits. `:help` ignores an argument;
-/// `:sidebar` takes `left` or `right`. `Ok(None)` for an empty line.
+/// `:sidebar` takes `left` or `right`; `:align` takes two line numbers. `Ok(None)` for an empty line.
 pub fn parse_command(line: &str) -> Result<Option<Command>, String> {
     let line = line.trim().trim_start_matches(':').trim();
     if line.is_empty() {
@@ -258,7 +268,20 @@ pub fn parse_command(line: &str) -> Result<Option<Command>, String> {
     let ok = match cmd {
         Command::Help => true,
         Command::Quit | Command::QuitAll => rest.is_empty() || rest == "!",
-        Command::NoHighlight => rest.is_empty(),
+        Command::NoHighlight | Command::NoAlign => rest.is_empty(),
+        Command::Align(_) => {
+            if rest.is_empty() {
+                return Ok(Some(cmd));
+            }
+            let mut numbers = rest.split([' ', ':', ',']).filter(|s| !s.is_empty());
+            let mut next = || numbers.next().and_then(|n| n.parse().ok());
+            return match (next(), next(), numbers.next()) {
+                (Some(l), Some(r), None) => Ok(Some(Command::Align(Some((l, r))))),
+                _ => Err(format!(
+                    "E475: Invalid argument: {rest} (left line, right line)"
+                )),
+            };
+        }
         Command::Sidebar(_) => {
             return match rest {
                 "" => Ok(Some(cmd)),
@@ -443,6 +466,13 @@ mod tests {
     #[case::sidebar_right("sideb  right", Ok(Some(Command::Sidebar(Some(Dock::Right)))))]
     #[case::sidebar_bad_side("sidebar up", Err("E475: Invalid argument: up (left or right)".into()))]
     #[case::side_is_too_short("side", Err("E492: Not an editor command: side".into()))]
+    #[case::align_picks("align", Ok(Some(Command::Align(None))))]
+    #[case::align_lines("al 12 30", Ok(Some(Command::Align(Some((12, 30))))))]
+    #[case::align_like_the_flag("align 12:30", Ok(Some(Command::Align(Some((12, 30))))))]
+    #[case::align_one_line("align 12", Err("E475: Invalid argument: 12 (left line, right line)".into()))]
+    #[case::align_three("align 1 2 3", Err("E475: Invalid argument: 1 2 3 (left line, right line)".into()))]
+    #[case::align_not_a_number("align x 2", Err("E475: Invalid argument: x 2 (left line, right line)".into()))]
+    #[case::noalign("noal", Ok(Some(Command::NoAlign)))]
     #[case::extra_colon_and_spaces(" :q ", Ok(Some(Command::Quit)))]
     #[case::empty("", Ok(None))]
     #[case::too_short("no", Err("E492: Not an editor command: no".into()))]

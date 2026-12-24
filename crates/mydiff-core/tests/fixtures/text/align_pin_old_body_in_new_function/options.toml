@@ -1,0 +1,3 @@
+# `start` became `server_start`, and the new `start_default` has its exact old
+# body. The line diff prefers those exact lines; the pin says otherwise.
+align = [[3, 3]]

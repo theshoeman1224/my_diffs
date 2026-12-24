@@ -1,0 +1,19 @@
+---
+source: crates/mydiff-core/tests/fixtures.rs
+---
+   1      ~ def [-fetch-]([-url-]):
+        1 ~ {+async +}def {+download_report+}({+session, report_id+}):
+   2    2       log.debug("fetching")
+   3      ~     resp = get(url)
+        3 ~     resp = get(url{+, timeout=30+})
+   4      ~     check(resp)
+        4 ~     check(resp{+, strict=True+})
+   5      ~     return resp.json()
+        5 ~     return resp.json(){+["rows"]+}
+        6 + 
+        7 + 
+        8 + def fetch_raw(url):
+        9 +     resp = get(url)
+       10 +     check(resp)
+       11 +     return resp.json()
+-- equal=1 removed=0 added=6 modified=4 ignored=0

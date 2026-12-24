@@ -10,6 +10,7 @@ use crate::cmdline::{
     CmdLine, Command, Message, PromptEvent, PromptKey, PromptKind, parse_command,
 };
 use crate::keys::InputMode;
+use crate::pick::{Pick, Pin};
 use crate::search::{self, Cursor, Direction, Match};
 
 /// Inputs for an interactive text comparison.
@@ -145,7 +146,7 @@ pub enum Action {
     Quit,
     /// Quit from anywhere (Ctrl-C), even from a nested view.
     ForceQuit,
-    /// Open the selected entry (folder view).
+    /// Open the selected entry (folder view); choose a line while aligning.
     Open,
     /// Show or hide identical entries (folder view).
     ToggleSame,
@@ -166,6 +167,10 @@ pub enum Action {
     ToggleBlankLines,
     ToggleLineEndings,
     ToggleLayout,
+    /// `a`: choose two lines to put side by side.
+    Align,
+    /// `A`: take back the last alignment.
+    UndoAlign,
     /// Show or hide the command sidebar (F1, `:sidebar`).
     ToggleSidebar,
     /// Open the command sidebar on one edge (`:sidebar left|right`).
@@ -223,6 +228,10 @@ pub struct App {
     /// The `/`, `?` or `:` line on the bottom row.
     pub cmdline: CmdLine,
     pub search: SearchState,
+    /// The lines being chosen while aligning by hand.
+    pub pick: Option<Pick>,
+    /// The pins before each change to them, for undo.
+    pub(crate) pin_history: Vec<Vec<Pin>>,
     /// Shown in the status bar until the next key.
     pub message: Option<Message>,
     pub should_quit: bool,
@@ -258,6 +267,7 @@ pub struct Typing {
     origin_top: usize,
     origin_hscroll: usize,
     origin_current: Option<Match>,
+    origin_pick: Option<Pick>,
 }
 
 impl App {
@@ -288,6 +298,8 @@ impl App {
             focus: Pane::Left,
             cmdline: CmdLine::default(),
             search: SearchState::default(),
+            pick: None,
+            pin_history: Vec::new(),
             message: None,
             should_quit: false,
             quit_all: false,
@@ -326,15 +338,19 @@ impl App {
                 self.should_quit = true;
                 self.quit_all = true;
             }
-            Action::Open | Action::ToggleSame => {}
+            Action::Open => self.pick_choose(),
+            Action::Align => self.pick_start_or_choose(),
+            Action::UndoAlign => self.undo_align(),
+            Action::ToggleSame => {}
             Action::Back => {
                 if self.show_help {
                     self.show_help = false;
-                } else {
+                } else if !self.pick_cancel() {
                     self.should_quit = true;
                 }
             }
             Action::ToggleSidebar | Action::DockSidebar(_) => self.sidebar.update(action),
+            _ if self.pick_move(action) => {}
             Action::Up(n) => self.scroll_to(self.top.saturating_sub(n)),
             Action::Down(n) => self.scroll_to(self.top + n),
             Action::PageUp => self.scroll_to(self.top.saturating_sub(self.page())),
@@ -351,6 +367,7 @@ impl App {
                     origin_top: self.top,
                     origin_hscroll: self.hscroll,
                     origin_current: self.search.current,
+                    origin_pick: self.pick,
                 });
             }
             Action::StartCommand => {
@@ -360,6 +377,8 @@ impl App {
             Action::Prompt(key) => self.prompt_key(key),
             Action::SearchNext => self.search_again(false),
             Action::SearchPrev => self.search_again(true),
+            Action::SwitchPane if self.pick.is_some() => self.pick_switch(self.focus.other()),
+            Action::FocusPane(pane) if self.pick.is_some() => self.pick_switch(pane),
             Action::SwitchPane => self.set_focus(self.focus.other()),
             Action::FocusPane(pane) => self.set_focus(pane),
             Action::ScrollLeft => self.hscroll = self.hscroll.saturating_sub(HSCROLL_STEP),
@@ -401,6 +420,7 @@ impl App {
     pub fn command_value(&self, action: Action) -> Option<(&'static str, bool)> {
         match action {
             Action::SwitchPane => Some((self.focus.name(), false)),
+            Action::Align => (!self.session.options.align.is_empty()).then_some(("pinned", true)),
             Action::ToggleLayout => Some(match self.layout {
                 Layout::SideBySide => ("side-by-side", false),
                 Layout::Inline => ("inline", true),
@@ -409,11 +429,11 @@ impl App {
         }
     }
 
-    fn page(&self) -> usize {
+    pub(crate) fn page(&self) -> usize {
         self.viewport.saturating_sub(1).max(1)
     }
 
-    fn max_top(&self) -> usize {
+    pub(crate) fn max_top(&self) -> usize {
         self.lines.len().saturating_sub(self.viewport)
     }
 
@@ -454,15 +474,17 @@ impl App {
                 .min(self.max_top());
             self.current_change = Some(i);
             self.forget_offscreen_match();
+            self.pick_follow(self.lines[self.change_lines[i]].row);
         }
     }
 
-    /// Re-run the comparison after an option toggle, keeping the view near the
+    /// Re-run the comparison after an option or pin changed, keeping the view near the
     /// same source line.
-    fn recompute(&mut self) {
+    pub(crate) fn recompute(&mut self) {
         let anchor = self.anchor();
         let s = &self.session;
-        // Options only change through toggles of already-validated settings.
+        // Options only change through toggles of already-validated settings and
+        // through pins that were checked against both files.
         self.diff = diff_text(&s.left, &s.right, &s.options).expect("toggled options stay valid");
         // Row indices change with the diff.
         self.search.current = None;
@@ -493,7 +515,7 @@ impl App {
         self.top = pos.unwrap_or(0).min(self.max_top());
     }
 
-    fn set_focus(&mut self, pane: Pane) {
+    pub(crate) fn set_focus(&mut self, pane: Pane) {
         if pane != self.focus {
             self.focus = pane;
             // The current match was in the other pane's text.
@@ -559,6 +581,7 @@ impl App {
     /// centred if it was off screen, horizontally only if it was cut off.
     fn go_to(&mut self, m: Match) {
         self.search.current = Some(m);
+        self.pick_follow(m.row);
         let Some(line) = self.display_line(m.row) else {
             return;
         };
@@ -640,6 +663,7 @@ impl App {
             self.top = t.origin_top;
             self.hscroll = t.origin_hscroll;
             self.search.current = t.origin_current;
+            self.pick = t.origin_pick;
         }
     }
 
@@ -650,9 +674,11 @@ impl App {
             return;
         };
         let (top, hscroll, current) = (t.origin_top, t.origin_hscroll, t.origin_current);
+        let pick = t.origin_pick;
         self.top = top;
         self.hscroll = hscroll;
         self.search.current = current;
+        self.pick = pick;
         let input = self.cmdline.input();
         let regex = (!input.is_empty())
             .then(|| search::compile(input).ok())
@@ -704,6 +730,9 @@ impl App {
                 self.quit_all = true;
             }
             Ok(Some(Command::NoHighlight)) => self.search.highlight = false,
+            Ok(Some(Command::Align(None))) => self.pick_start_or_choose(),
+            Ok(Some(Command::Align(Some(pin)))) => self.align_command(pin),
+            Ok(Some(Command::NoAlign)) => self.clear_align(),
             Err(e) => self.message = Some(Message::error(e)),
         }
     }

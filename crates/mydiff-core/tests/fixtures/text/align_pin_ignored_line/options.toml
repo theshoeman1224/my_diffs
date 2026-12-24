@@ -1,0 +1,3 @@
+# Ignored lines are not compared, so the first pin has nothing to do.
+ignore = ['^#']
+align = [[1, 1], [3, 2]]

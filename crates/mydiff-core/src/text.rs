@@ -2,36 +2,28 @@
 //!
 //! 1. Split both inputs into lines and normalize each into a comparison key.
 //! 2. Lines excluded by filters become [`RowKind::Ignored`] and are not diffed.
-//! 3. Remaining keys are diffed with `similar`.
-//! 4. Each changed block (deletes + inserts between equal runs) is aligned by
-//!    [`align_block`]: sufficiently similar line pairs become
-//!    [`RowKind::Modified`] with inline highlights; the rest are removed/added.
-
-use similar::{DiffOp, capture_diff_slices};
+//! 3. Remaining keys are paired up (see [`crate::align`]): a line diff finds the
+//!    equal lines, and [`align_block`] pairs sufficiently similar lines in each
+//!    changed block between them.
+//! 4. Pairs become rows: [`RowKind::Equal`], or [`RowKind::Modified`] with
+//!    inline highlights; the rest are removed/added.
 
 use crate::Result;
+use crate::align::align;
 use crate::inline::{inline_changes, similarity};
 use crate::model::{LineRef, Row, RowKind, TextDiff};
 use crate::normalize::{LineNormalizer, NormalizedLine, display_text, split_lines};
-use crate::options::{Algorithm, DiffOptions};
+use crate::options::DiffOptions;
 
 /// Blocks larger than this (old × new lines) are aligned positionally instead of
 /// by the quadratic best-match search.
-const MAX_ALIGN_CELLS: usize = 10_000;
+pub(crate) const MAX_ALIGN_CELLS: usize = 10_000;
 
 /// Compare two texts.
 pub fn diff_text(left: &str, right: &str, opts: &DiffOptions) -> Result<TextDiff> {
     let norm = LineNormalizer::new(opts)?;
     let l = Side::new(left, &norm);
     let r = Side::new(right, &norm);
-    let lk = l.compared_keys();
-    let rk = r.compared_keys();
-    let alg = match opts.algorithm {
-        Algorithm::Myers => similar::Algorithm::Myers,
-        Algorithm::Patience => similar::Algorithm::Patience,
-    };
-    let ops = capture_diff_slices(alg, &lk, &rk);
-
     let mut b = Builder {
         rows: Vec::new(),
         l: &l,
@@ -41,51 +33,39 @@ pub fn diff_text(left: &str, right: &str, opts: &DiffOptions) -> Result<TextDiff
         opts,
         norm: &norm,
     };
-    let mut block: Option<(usize, usize, usize, usize)> = None;
-    for op in ops {
-        if let DiffOp::Equal {
-            old_index,
-            new_index,
-            len,
-        } = op
-        {
-            if let Some(blk) = block.take() {
-                b.block(blk, &lk, &rk);
-            }
-            for t in 0..len {
-                let (li, ri) = (l.compared[old_index + t], r.compared[new_index + t]);
-                b.ignored_both(li, ri);
-                b.push(RowKind::Equal, Some(li), Some(ri));
-            }
+    // The changed block being collected, and the next compared line on each side.
+    let mut block = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    for (pi, pj) in align(&l, &r, opts)? {
+        block.extend((i..pi).map(BlockItem::Removed));
+        block.extend((j..pj).map(BlockItem::Added));
+        (i, j) = (pi + 1, pj + 1);
+        let (li, ri) = (l.compared[pi], r.compared[pj]);
+        if l.norm[li].key == r.norm[ri].key {
+            b.block(&std::mem::take(&mut block));
+            b.ignored_both(li, ri);
+            b.push(RowKind::Equal, Some(li), Some(ri));
         } else {
-            let (o, n) = (op.old_range(), op.new_range());
-            block = Some(match block {
-                None => (o.start, o.end, n.start, n.end),
-                Some((os, oe, ns, ne)) => (
-                    os.min(o.start),
-                    oe.max(o.end),
-                    ns.min(n.start),
-                    ne.max(n.end),
-                ),
-            });
+            block.push(BlockItem::Modified(pi, pj));
         }
     }
-    if let Some(blk) = block.take() {
-        b.block(blk, &lk, &rk);
-    }
+    block.extend((i..l.compared.len()).map(BlockItem::Removed));
+    block.extend((j..r.compared.len()).map(BlockItem::Added));
+    b.block(&block);
     b.ignored_both(l.raw.len(), r.raw.len());
     Ok(TextDiff { rows: b.rows })
 }
 
-struct Side<'a> {
-    raw: Vec<&'a str>,
+/// One input, split into lines.
+pub(crate) struct Side<'a> {
+    pub(crate) raw: Vec<&'a str>,
     norm: Vec<NormalizedLine>,
     /// Raw indices of lines that take part in the comparison.
-    compared: Vec<usize>,
+    pub(crate) compared: Vec<usize>,
 }
 
 impl<'a> Side<'a> {
-    fn new(text: &'a str, n: &LineNormalizer) -> Self {
+    pub(crate) fn new(text: &'a str, n: &LineNormalizer) -> Self {
         let raw = split_lines(text);
         let norm: Vec<_> = raw.iter().map(|l| n.normalize(l)).collect();
         let compared = norm
@@ -101,7 +81,7 @@ impl<'a> Side<'a> {
         }
     }
 
-    fn compared_keys(&self) -> Vec<&str> {
+    pub(crate) fn compared_keys(&self) -> Vec<&str> {
         self.compared
             .iter()
             .map(|&i| self.norm[i].key.as_str())
@@ -159,32 +139,34 @@ impl Builder<'_, '_> {
         }
     }
 
-    fn block(&mut self, (os, oe, ns, ne): (usize, usize, usize, usize), lk: &[&str], rk: &[&str]) {
-        let lu = if os < oe {
-            self.l.compared[os]
-        } else {
-            self.li
-        };
-        let ru = if ns < ne {
-            self.r.compared[ns]
-        } else {
-            self.ri
-        };
+    /// Emit one changed block; items index the compared lines.
+    fn block(&mut self, items: &[BlockItem]) {
+        let first = |side: fn(&BlockItem) -> Option<usize>| items.iter().find_map(side);
+        let lu = first(|it| match *it {
+            BlockItem::Removed(i) | BlockItem::Modified(i, _) => Some(i),
+            BlockItem::Added(_) => None,
+        })
+        .map_or(self.li, |i| self.l.compared[i]);
+        let ru = first(|it| match *it {
+            BlockItem::Added(j) | BlockItem::Modified(_, j) => Some(j),
+            BlockItem::Removed(_) => None,
+        })
+        .map_or(self.ri, |j| self.r.compared[j]);
         self.ignored_both(lu, ru);
-        for item in align_block(&lk[os..oe], &rk[ns..ne], self.opts.modify_threshold) {
+        for &item in items {
             match item {
                 BlockItem::Removed(i) => {
-                    let li = self.l.compared[os + i];
+                    let li = self.l.compared[i];
                     self.ignored_left(li);
                     self.push(RowKind::Removed, Some(li), None);
                 }
                 BlockItem::Added(j) => {
-                    let ri = self.r.compared[ns + j];
+                    let ri = self.r.compared[j];
                     self.ignored_right(ri);
                     self.push(RowKind::Added, None, Some(ri));
                 }
                 BlockItem::Modified(i, j) => {
-                    let (li, ri) = (self.l.compared[os + i], self.r.compared[ns + j]);
+                    let (li, ri) = (self.l.compared[i], self.r.compared[j]);
                     self.ignored_left(li);
                     self.ignored_right(ri);
                     self.push(RowKind::Modified, Some(li), Some(ri));

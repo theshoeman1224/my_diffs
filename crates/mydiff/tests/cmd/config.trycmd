@@ -20,6 +20,7 @@ mask = []
 context = 3
 modify_threshold = 0.5
 algorithm = "myers"
+align = []
 include = []
 exclude = []
 key_columns = []

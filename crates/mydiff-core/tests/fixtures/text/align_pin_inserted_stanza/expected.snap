@@ -1,0 +1,42 @@
+---
+source: crates/mydiff-core/tests/fixtures.rs
+---
+   1    1   service auth {
+   2      ~     image = registry/auth:[-10-]
+        2 ~     image = registry/auth:{+24+}
+   3      ~     port = [-8006-]
+        3 ~     port = {+9100+}
+   4      ~     retries = [-3-]
+        4 ~     retries = {+7+}
+   5    5       timeout = 60
+   6      ~     restart = [-always-]
+        6 ~     restart = {+never+}
+   7    7   }
+   8    8   
+   9    9   service billing {
+  10   10       image = registry/billing:2
+  11      ~     port = [-8002-]
+       11 ~     port = {+9200+}
+  12   12       retries = 3
+  13   13       timeout = 60
+  14   14       restart = always
+  15   15   }
+  16   16   
+       17 + service cache {
+       18 +     image = registry/cache:8
+       19 +     port = 8002
+       20 +     retries = 3
+       21 +     timeout = 10
+       22 +     restart = always
+       23 + }
+       24 + 
+  17   25   service web {
+  18   26       image = registry/web:0
+  19      ~     port = [-8013-]
+       27 ~     port = {+9300+}
+  20   28       retries = 3
+  21      ~     timeout = [-10-]
+       29 ~     timeout = {+66+}
+  22   30       restart = always
+  23   31   }
+-- equal=16 removed=0 added=8 modified=7 ignored=0

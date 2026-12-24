@@ -1,5 +1,6 @@
 //! Property tests: invariants that must hold for *any* input.
 
+use mydiff_core::align::conflicts;
 use mydiff_core::normalize::{display_text, split_lines};
 use mydiff_core::options::{Algorithm, WhitespaceMode};
 use mydiff_core::{DiffOptions, RowKind, diff_text};
@@ -55,7 +56,43 @@ fn shown(s: &str) -> Vec<&str> {
     split_lines(s).into_iter().map(display_text).collect()
 }
 
+/// `candidates` turned into pins that fit both texts and do not contradict each other.
+fn pins(candidates: &[(usize, usize)], a: &str, b: &str) -> Vec<(usize, usize)> {
+    let (la, lb) = (shown(a).len(), shown(b).len());
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for &(l, r) in candidates {
+        if (1..=la).contains(&l)
+            && (1..=lb).contains(&r)
+            && !out.iter().any(|&p| conflicts(p, (l, r)))
+        {
+            out.push((l, r));
+        }
+    }
+    out
+}
+
 proptest! {
+    #[test]
+    fn pinned_lines_share_a_row_and_nothing_is_lost(
+        a in text(),
+        b in text(),
+        mut opts in options(),
+        candidates in prop::collection::vec((1usize..12, 1usize..12), 0..5),
+    ) {
+        opts.align = pins(&candidates, &a, &b);
+        let d = diff_text(&a, &b, &opts).unwrap();
+        prop_assert_eq!(d.left_lines().collect::<Vec<_>>(), shown(&a));
+        prop_assert_eq!(d.right_lines().collect::<Vec<_>>(), shown(&b));
+        for &(l, r) in &opts.align {
+            let left = d.rows.iter().find(|w| w.left.as_ref().is_some_and(|x| x.number == l)).unwrap();
+            let right = d.rows.iter().find(|w| w.right.as_ref().is_some_and(|x| x.number == r)).unwrap();
+            prop_assert!(
+                left == right || [left, right].iter().any(|w| w.kind == RowKind::Ignored),
+                "pin {}:{} not honored", l, r
+            );
+        }
+    }
+
     #[test]
     fn a_text_equals_itself(a in text(), opts in options()) {
         prop_assert!(diff_text(&a, &a, &opts).unwrap().is_identical());

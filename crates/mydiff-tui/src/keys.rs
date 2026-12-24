@@ -224,6 +224,15 @@ pub const COMMANDS: &[Command] = &[
     )
     .note("CRLF vs LF"),
     cmd(
+        "a / A",
+        "a/A",
+        "align lines / undo",
+        Group::Compare,
+        &[Action::Align, Action::UndoAlign],
+        TEXT,
+    )
+    .note("Enter chooses each line"),
+    cmd(
         "u",
         "u",
         "layout",
@@ -435,6 +444,8 @@ fn key_action(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('b') => Action::ToggleBlankLines,
         KeyCode::Char('e') => Action::ToggleLineEndings,
         KeyCode::Char('u') => Action::ToggleLayout,
+        KeyCode::Char('a') => Action::Align,
+        KeyCode::Char('A') => Action::UndoAlign,
         KeyCode::F(1) => Action::ToggleSidebar,
         KeyCode::Tab => Action::SwitchPane,
         _ => return None,
@@ -495,6 +506,8 @@ mod tests {
     #[case::ctrl_b_is_page_up(KeyCode::Char('b'), CTRL, Some(Action::PageUp))]
     #[case::e(KeyCode::Char('e'), NONE, Some(Action::ToggleLineEndings))]
     #[case::u(KeyCode::Char('u'), NONE, Some(Action::ToggleLayout))]
+    #[case::a_aligns(KeyCode::Char('a'), NONE, Some(Action::Align))]
+    #[case::shift_a_undoes_align(KeyCode::Char('A'), SHIFT, Some(Action::UndoAlign))]
     #[case::f1_toggles_sidebar(KeyCode::F(1), NONE, Some(Action::ToggleSidebar))]
     #[case::tab_swaps_panes(KeyCode::Tab, NONE, Some(Action::SwitchPane))]
     #[case::ctrl_tab(KeyCode::Tab, CTRL, None)]
