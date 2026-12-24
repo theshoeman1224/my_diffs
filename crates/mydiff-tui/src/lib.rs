@@ -11,6 +11,7 @@ pub mod cmdline;
 pub mod folder;
 pub mod hex;
 pub mod keys;
+pub mod pick;
 pub mod search;
 pub mod view;
 

@@ -33,10 +33,11 @@ mydiff dir_a/ dir_b/           # folder list; Enter opens a file, Esc returns
 | `h` `l` ← → | scroll horizontally (stops when the longest line's end is in view) |
 | `w` | whitespace mode: exact → trailing → change → all |
 | `i` / `b` / `e` | ignore case / blank lines / line endings |
+| `a` / `A` | put two lines side by side / undo that (see [Realigning by hand](#realigning-by-hand)) |
 | `u` | side-by-side ↔ inline layout |
 | `s` | folder view: show/hide identical files |
 | `F1` | show / hide the command sidebar (remembered between runs) |
-| `:` | command line: `:help`, `:sidebar`, `:noh`, `:q`, `:qa` (see [Commands](#commands)) |
+| `:` | command line: `:help`, `:sidebar`, `:align`, `:noh`, `:q`, `:qa` (see [Commands](#commands)) |
 | `q` / `Esc` | quit or go back (Esc closes `:help` first) · `Ctrl-c` quit from anywhere |
 
 #### The sidebar and `:help`
@@ -67,6 +68,36 @@ The sidebar needs room next to the diff (94 columns for text, 84 for folders,
 113 for hex), so it hides itself in a narrower terminal and comes back when the
 window is widened; that does not change the remembered setting. A folder view
 and the files opened from it share the same sidebar.
+
+### Realigning by hand
+
+When the diff matches the wrong lines, say which two belong together:
+
+1. Press `a`. A cursor (`>`) appears in the active pane. Move it with the scroll
+   keys, `]c` / `[c` or a search, and press Enter (or `a`) on the first line.
+   `Tab` starts from the other pane instead.
+2. The cursor moves to the other pane. Press Enter on the line that belongs next
+   to the first one. `Tab` goes back to choose the first line again.
+
+`:align 12 30` does the same for left line 12 and right line 30. Pinned rows are
+marked `*`. `A` undoes the last change to the pins, `:noalign` removes them all,
+and Esc stops choosing. Pins last until you close the file. They never change the files.
+
+One pin repairs more than its own line:
+
+- **Around it**, the whole block (function, config stanza or paragraph, found
+  from indentation and blank lines) is matched line by line, edited lines
+  included, up to 1000 lines each way.
+- **Below it**, everything is compared again, to the end of the file.
+- **Above it**, matches that still fit stay, and the rest is compared again.
+
+If something further away is still off, add another pin. A new pin replaces
+older ones that contradict it (the same line, or lines that would cross).
+
+On the command line, `--align 12:30` (repeatable) does this for any output
+format that shows lines. For JSON, YAML and CSV the numbers are those of the
+pretty-printed text in the viewer and in `-f side-by-side`; other formats of
+those files have no lines to align.
 
 ### Searching
 
@@ -158,6 +189,8 @@ stays where it was.
 | `E492: Not an editor command: …` | unknown `:` command |
 | `E488: Trailing characters: …` | a `:` command got an argument it does not take |
 | `E475: Invalid argument: … (left or right)` | `:sidebar` got something other than `left` or `right` |
+| `E475: Invalid argument: … (left line, right line)` | `:align` needs two line numbers, or none |
+| `E16: Invalid range: …` | `:align` got a line number the file does not have |
 
 Error messages are white on red. A message stays until the next key.
 
@@ -171,6 +204,8 @@ editing keys and its own history. Commands can be shortened as in vim:
 | `:h[elp]` | open the full key reference; Esc closes it (an argument is ignored) |
 | `:sideb[ar]` | show / hide the sidebar, like `F1` |
 | `:sidebar left`, `:sidebar right` | open the sidebar on that edge |
+| `:al[ign] L R` | put left line L next to right line R; without numbers, choose them like `a` |
+| `:noal[ign]` | remove every pin |
 | `:noh[lsearch]` | hide search highlights until the next search, `n` or `N` |
 | `:q[uit][!]` | close this view. A file opened from a folder returns to the list |
 | `:qa[ll][!]`, `:quita[ll][!]` | quit the program from anywhere |
@@ -200,6 +235,7 @@ Common options (see `mydiff --help` for all):
 | `-i`, `-B`, `--strict-line-endings` | ignore case, ignore blank lines, treat CRLF ≠ LF |
 | `--ignore REGEX` | don't compare matching lines (repeatable) |
 | `--only REGEX` | compare **only** matching lines (whitelist, repeatable) |
+| `--align L:R` | put left line L next to right line R and realign around them (repeatable, see [above](#realigning-by-hand)) |
 | `--mask 'REGEX=>REPL'` | replace before comparing, e.g. `--mask '\d{4}-\d\d-\d\d=>DATE'` |
 | `--include GLOB` / `--exclude GLOB` | folder filters (`*.rs` matches at any depth) |
 | `--key-column NAME` | CSV: match rows by key |

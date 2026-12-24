@@ -126,6 +126,8 @@ pub const SAMPLE_CONFIG: &str = r#"# mydiff configuration.
 # context = 3                 # unified-output context lines
 # modify_threshold = 0.5      # 0..1; how similar two lines must be to count as "modified"
 # algorithm = "myers"         # myers | patience
+# align = [[12, 30]]          # left line 12 belongs with right line 30 (for one pair of
+#                             # files; usually given as --align 12:30 or with `a` in the viewer)
 
 # Lines matching any `ignore` regex are not compared.
 # ignore = ['^\s*#']

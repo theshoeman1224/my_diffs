@@ -124,6 +124,10 @@ pub struct RunArgs {
 }
 
 #[derive(Debug, Subcommand)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one value per run, straight from the command line"
+)]
 pub enum ConfigCommand {
     /// Write a commented starter config (default: ./.mydiff.toml).
     Init {
@@ -291,6 +295,9 @@ pub struct CompareArgs {
     /// Line diff algorithm.
     #[arg(long, value_enum)]
     pub algorithm: Option<AlgorithmArg>,
+    /// Put left line L next to right line R and realign the lines around them (repeatable).
+    #[arg(long, value_name = "L:R", value_parser = parse_pin)]
+    pub align: Vec<(u32, u32)>,
 
     /// Folder mode: only compare paths matching GLOB (repeatable).
     #[arg(long, value_name = "GLOB")]
@@ -347,6 +354,12 @@ fn parse_mask(s: &str) -> Result<(String, String), String> {
         .ok_or_else(|| format!("expected 'REGEX=>REPLACEMENT', got '{s}'"))
 }
 
+fn parse_pin(s: &str) -> Result<(u32, u32), String> {
+    s.split_once(':')
+        .and_then(|(l, r)| Some((l.trim().parse().ok()?, r.trim().parse().ok()?)))
+        .ok_or_else(|| format!("expected two line numbers as LEFT:RIGHT, got '{s}'"))
+}
+
 impl CompareArgs {
     /// The flags that were actually given, as a config layer.
     pub fn to_layer(&self) -> Table {
@@ -399,6 +412,14 @@ impl CompareArgs {
                 })
                 .collect();
             t.insert("mask".into(), Value::Array(rules));
+        }
+        if !self.align.is_empty() {
+            let pins = self
+                .align
+                .iter()
+                .map(|&(l, r)| Value::Array(vec![i64::from(l).into(), i64::from(r).into()]))
+                .collect();
+            t.insert("align".into(), Value::Array(pins));
         }
         if let Some(c) = self.context {
             t.insert(
@@ -527,6 +548,10 @@ mod tests {
             "-U",
             "1",
             "--strict-line-endings",
+            "--align",
+            "12:30",
+            "--align",
+            "40:7",
             "a",
             "b",
         ])
@@ -540,6 +565,7 @@ mod tests {
             ignore = ["^#", "^//"]
             mask = [{ pattern = '\d+', replace = "N" }]
             context = 1
+            align = [[12, 30], [40, 7]]
             "#,
         )
         .unwrap();

@@ -195,6 +195,9 @@ pub fn compare(
     }
 
     if left.is_dir() && right.is_dir() {
+        if !opts.align.is_empty() {
+            bail!("align pins lines of two files; it cannot be used on directories");
+        }
         return folder(&ctx, [&left, &right], &job.roots, &opts);
     }
     if output.mode == Mode::Dir {

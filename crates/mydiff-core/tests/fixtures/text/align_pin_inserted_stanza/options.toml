@@ -1,0 +1,4 @@
+# Without the pin, `billing` lands next to the new `cache` stanza. Beyond Compare
+# repairs only `service billing {` and the line after it, then stops because the
+# next line it reaches already matches.
+align = [[9, 9]]

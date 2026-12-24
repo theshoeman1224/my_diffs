@@ -1,0 +1,11 @@
+#include "net.h"
+
+int start(int port)
+{
+    int fd = open_socket(port);
+    set_timeout(fd, 30);
+
+    listen_on(fd, 10);
+    log_info("listening");
+    return fd;
+}

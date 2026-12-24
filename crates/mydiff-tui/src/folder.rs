@@ -12,7 +12,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::app::{Action, App, CHROME_ROWS, Sidebar, TextSession, option_value};
-use crate::cmdline::{CmdLine, Command, PromptEvent, PromptKey, PromptKind, parse_command};
+use crate::cmdline::{
+    ALIGN_NEEDS_TEXT, CmdLine, Command, PromptEvent, PromptKey, PromptKind, parse_command,
+};
 use crate::hex::{HexApp, HexSession};
 use crate::keys::{InputMode, ScreenKind};
 use crate::{hex, view};
@@ -47,9 +49,10 @@ impl Child {
         }
     }
 
-    fn show_help(&self) -> bool {
+    /// Whether Esc closes something inside the view (help, choosing lines).
+    fn uses_back(&self) -> bool {
         match self {
-            Self::Text(a) => a.show_help,
+            Self::Text(a) => a.show_help || a.pick.is_some(),
             Self::Hex(a) => a.show_help,
         }
     }
@@ -254,6 +257,8 @@ impl FolderApp {
             | Action::SearchNext
             | Action::SearchPrev
             | Action::SwitchPane
+            | Action::Align
+            | Action::UndoAlign
             | Action::FocusPane(_) => {}
         }
     }
@@ -269,7 +274,7 @@ impl FolderApp {
         };
         match action {
             Action::Quit => self.close_child(),
-            Action::Back if !child.show_help() => self.close_child(),
+            Action::Back if !child.uses_back() => self.close_child(),
             _ => {
                 child.update(action);
                 match child.exit() {
@@ -287,6 +292,9 @@ impl FolderApp {
                 Ok(Some(Command::Help)) => self.show_help = true,
                 Ok(Some(Command::Sidebar(dock))) => self.sidebar.command(dock),
                 Ok(Some(Command::Quit | Command::QuitAll)) => self.should_quit = true,
+                Ok(Some(Command::Align(_) | Command::NoAlign)) => {
+                    self.message = Some(ALIGN_NEEDS_TEXT.to_owned());
+                }
                 Ok(Some(Command::NoHighlight) | None) => {}
                 Err(e) => self.message = Some(e),
             }
@@ -672,6 +680,47 @@ mod tests {
             f.app.child.is_none() && !f.app.should_quit,
             "q in a file diff goes back"
         );
+    }
+
+    #[test]
+    fn esc_while_aligning_stays_in_the_opened_file() {
+        let mut f = fixture();
+        f.app.update(Action::Open);
+        f.app.update(Action::Align);
+        f.app.update(Action::Back);
+        let Some(Child::Text(child)) = f.app.child.as_ref() else {
+            panic!("still in the file")
+        };
+        assert_eq!(child.pick, None);
+        f.app.update(Action::Back);
+        assert!(f.app.child.is_none());
+    }
+
+    #[test]
+    fn pins_stay_with_the_file_they_were_made_in() {
+        let mut f = fixture();
+        f.app.update(Action::Open);
+        for _ in 0..3 {
+            f.app.update(Action::Align);
+        }
+        f.app.update(Action::Back);
+        assert!(f.app.session.options.align.is_empty());
+        f.app.update(Action::Open);
+        let Some(Child::Text(child)) = f.app.child.as_ref() else {
+            panic!("text diff opened")
+        };
+        assert!(child.session.options.align.is_empty());
+    }
+
+    #[test]
+    fn align_command_points_to_file_diffs() {
+        let mut f = fixture();
+        f.app.update(Action::StartCommand);
+        for c in "align 1 2".chars() {
+            f.app.update(Action::Prompt(PromptKey::Char(c)));
+        }
+        f.app.update(Action::Prompt(PromptKey::Submit));
+        assert_eq!(f.app.message.as_deref(), Some(ALIGN_NEEDS_TEXT));
     }
 
     #[test]

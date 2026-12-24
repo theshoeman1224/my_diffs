@@ -1,0 +1,8 @@
+---
+source: crates/mydiff-core/tests/fixtures.rs
+---
+   1      . # generated 09:00
+   2    1   alpha
+   3    2   beta
+        3 . # generated 10:00
+-- equal=2 removed=0 added=0 modified=0 ignored=2

@@ -4,6 +4,7 @@
 //! free of I/O: text or bytes in, a result model out. Front-ends (CLI, TUI) only
 //! render these models.
 
+pub mod align;
 pub mod binary;
 pub mod config;
 pub mod detect;

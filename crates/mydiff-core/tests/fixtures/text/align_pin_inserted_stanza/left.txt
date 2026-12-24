@@ -1,0 +1,23 @@
+service auth {
+    image = registry/auth:10
+    port = 8006
+    retries = 3
+    timeout = 60
+    restart = always
+}
+
+service billing {
+    image = registry/billing:2
+    port = 8002
+    retries = 3
+    timeout = 60
+    restart = always
+}
+
+service web {
+    image = registry/web:0
+    port = 8013
+    retries = 3
+    timeout = 10
+    restart = always
+}

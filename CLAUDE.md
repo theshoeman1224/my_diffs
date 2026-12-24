@@ -16,7 +16,8 @@ crates/mydiff-core/   pure engine: text in → result model out (no terminal I/O
   src/options.rs      DiffOptions: the single list of every knob
   src/normalize.rs    line → comparison key (whitespace, case, masks, CRLF)
   src/filter.rs       ignore / only / mask regexes
-  src/text.rs         line diff + align_block (decides "modified")
+  src/align.rs        which lines sit side by side: line diff, plus the repair around manual pins
+  src/text.rs         pairs → rows + align_block (decides "modified")
   src/inline.rs       word-level highlights + similarity()
   src/model.rs        TextDiff/Row/RowKind + render_review() for snapshots
   src/config.rs       TOML config layering (pure)
@@ -29,6 +30,7 @@ crates/mydiff-core/   pure engine: text in → result model out (no terminal I/O
   tests/properties.rs proptest invariants
 crates/mydiff-tui/    ratatui app, Elm style: keys.rs → app.rs update() → view.rs render()
   src/folder.rs, src/hex.rs   folder list and hex views
+  src/pick.rs         realigning by hand (`a`, `:align`): choosing two lines, pins, undo
   src/search.rs       vim-style `/` `?` patterns (Rust regex + \c \C \< \>) and next-match logic
   src/cmdline.rs      the bottom `/` `?` `:` line: editing, history, `:` command parsing
 crates/mydiff/        binary: args.rs (clap), settings.rs (config discovery), app.rs (dispatch),

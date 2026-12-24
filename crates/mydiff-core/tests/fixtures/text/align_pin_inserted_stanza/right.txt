@@ -1,0 +1,31 @@
+service auth {
+    image = registry/auth:24
+    port = 9100
+    retries = 7
+    timeout = 60
+    restart = never
+}
+
+service billing {
+    image = registry/billing:2
+    port = 9200
+    retries = 3
+    timeout = 60
+    restart = always
+}
+
+service cache {
+    image = registry/cache:8
+    port = 8002
+    retries = 3
+    timeout = 10
+    restart = always
+}
+
+service web {
+    image = registry/web:0
+    port = 9300
+    retries = 3
+    timeout = 66
+    restart = always
+}

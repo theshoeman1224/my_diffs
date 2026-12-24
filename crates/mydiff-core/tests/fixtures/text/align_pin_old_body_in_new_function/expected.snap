@@ -1,0 +1,31 @@
+---
+source: crates/mydiff-core/tests/fixtures.rs
+---
+   1    1   #include "net.h"
+   2    2   
+   3      ~ [-int start-]([-int port-])
+        3 ~ {+struct server *server_start+}({+const struct config *cfg+})
+   4    4   {
+   5      ~     int fd = open_socket(port);
+        5 ~     int fd = open_socket({+cfg->+}port);
+   6      ~     set_timeout(fd, [-30-]);
+        6 ~     set_timeout(fd, {+cfg->timeout+});
+   7    7   
+   8      ~     listen_on(fd, [-10-]);
+        8 ~     listen_on(fd, {+cfg->backlog+});
+   9      ~     log_info("listening");
+        9 ~     log_info("listening{+ on %d+}"{+, cfg->port+});
+  10      ~     return fd;
+       10 ~     return {+wrap(+}fd{+)+};
+  11   11   }
+       12 + 
+       13 + int start_default(int port)
+       14 + {
+       15 +     int fd = open_socket(port);
+       16 +     set_timeout(fd, 30);
+       17 + 
+       18 +     listen_on(fd, 10);
+       19 +     log_info("listening");
+       20 +     return fd;
+       21 + }
+-- equal=5 removed=0 added=10 modified=6 ignored=0

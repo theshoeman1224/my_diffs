@@ -1,0 +1,21 @@
+#include "net.h"
+
+struct server *server_start(const struct config *cfg)
+{
+    int fd = open_socket(cfg->port);
+    set_timeout(fd, cfg->timeout);
+
+    listen_on(fd, cfg->backlog);
+    log_info("listening on %d", cfg->port);
+    return wrap(fd);
+}
+
+int start_default(int port)
+{
+    int fd = open_socket(port);
+    set_timeout(fd, 30);
+
+    listen_on(fd, 10);
+    log_info("listening");
+    return fd;
+}

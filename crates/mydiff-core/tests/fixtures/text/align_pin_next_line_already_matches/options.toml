@@ -1,0 +1,3 @@
+# The line under the pin already matches, so a repair that stops at the first
+# match (as in Beyond Compare) moves one line and leaves the other three wrong.
+align = [[1, 1]]

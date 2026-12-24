@@ -95,6 +95,9 @@ pub struct DiffOptions {
     pub modify_threshold: f32,
     /// Line-diff algorithm.
     pub algorithm: Algorithm,
+    /// Pins: (left, right) line numbers, from 1, that must sit side by side.
+    /// The lines around each pin are realigned to match (see [`crate::align`]).
+    pub align: Vec<(usize, usize)>,
 
     // ---- folder ----
     /// Glob patterns of relative paths to include (empty = everything).
@@ -122,6 +125,7 @@ impl Default for DiffOptions {
             context: 3,
             modify_threshold: 0.5,
             algorithm: Algorithm::Myers,
+            align: Vec::new(),
             include: Vec::new(),
             exclude: Vec::new(),
             key_columns: Vec::new(),
@@ -143,6 +147,7 @@ impl DiffOptions {
         crate::filter::LineFilter::new(self)?;
         crate::folder::PathFilter::new(self)?;
         crate::structured::compile_patterns(self)?;
+        crate::align::sorted_pins(&self.align)?;
         if !(0.0..=f32::MAX).contains(&self.modify_threshold) {
             return Err(crate::Error::Config(format!(
                 "modify_threshold must be >= 0, got {}",
@@ -232,6 +237,11 @@ mod tests {
             ..DiffOptions::default()
         };
         assert!(bad_path.validate().is_err());
+        let crossing_pins = DiffOptions {
+            align: vec![(1, 2), (2, 1)],
+            ..DiffOptions::default()
+        };
+        assert!(crossing_pins.validate().is_err());
     }
 
     #[test]
